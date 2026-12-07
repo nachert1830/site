@@ -6986,7 +6986,8 @@ function mount(root,t,opt){
       let k=+step||0; for(let i=0;i<parts.length;i++){ const L=(parts[i].steps||[]).length; if(k<=L){ S.pi=i; go(k); return; } k-=L; } } };
   function render(){
     /* Помощник был открыт у этого чертежа — после перехода на другой шаг он остаётся и объясняет новый шаг */
-    let lkWas=false; try{ const O=window.LUKA&&LUKA._open(); lkWas=!!(O&&O.paper&&root.contains(O.paper)); window.LUKA&&LUKA.close(); }catch(e){}
+    /* смена шага: наставник сам не открывается (07.12) — только по звезде, «Объясни», касанию точки или вопросу */
+    try{ window.LUKA&&LUKA.close(); }catch(e){}
     const y=window.scrollY, ae=document.activeElement; let fk=null;
     if(ae&&root.contains(ae)){
       const c=ae.classList;
@@ -7031,7 +7032,7 @@ function mount(root,t,opt){
     /* копия (01.12, ночь): решено — окно поверх последнего шага, не на весь экран; чертёж с ответом виден за ним */
     bind(); zoomBind(); posSet(); try{ glowNew(); FX.touch(); }catch(e){} document.body.classList.toggle('plfull',S.full);
     finClose(); if(S.done) finOpen();
-    if(opt.luka){ const pp=root.querySelector('.pl-paper'); if(pp){ pp.__lk=lukaApi; if(window.LUKA) try{ LUKA.attach(pp,lukaApi); if(lkWas&&!S.done) LUKA.explain(pp,lukaApi); }catch(e){ console.error(e); } } }
+    if(opt.luka){ const pp=root.querySelector('.pl-paper'); if(pp){ pp.__lk=lukaApi; if(window.LUKA) try{ LUKA.attach(pp,lukaApi); }catch(e){ console.error(e); } } }
     /* касание точки или её подписи на чертеже — Помощник объясняет, откуда эта точка */
     if(opt.luka&&window.ORIGIN){ const pp=root.querySelector('.pl-paper'), svg=pp&&pp.querySelector('svg.dwg'); if(svg) svg.addEventListener('click',e=>{ if(!window.LUKA||!LUKA.origin) return; const ns=ORIGIN.hit(svg,e); if(!ns||!ns.length) return; e.stopPropagation(); try{ LUKA.origin(pp,lukaApi,ns[0]); }catch(err){ console.error(err); } }); }
     if(opt.onPart&&S.pi!==S.lastPi){ S.lastPi=S.pi; try{ opt.onPart(S.pi); }catch(e){ console.error(e); } }
