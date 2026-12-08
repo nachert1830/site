@@ -18,12 +18,28 @@ const WAVE2=[
   ['e6-gap','solo48'],
   ['e8-back','solo48'],
   ['e9-bank','clean72']];
-const FAMILIES=[FAMILY,WAVE2];
+/* волна 2 (08.12; docs/WEEK-MAX-2026-12-07.md §2, PREREG §8): своё семейство Холма WAVE3 — 6 первичных метрик, отдельно от FAMILY и WAVE2.
+   e12-explain (по шагу) и e14-first (по аккаунту) считаются своими скриптами (tools/lab/step-ab.js, tools/lab/tutor-ab.js); их p передаются
+   в analyzeAll через o.extP {'e12-explain.nx1': p, 'e14-first.out30': p} (CLI --extp=файл.json). Нет p — в поправке стоит 1 (консервативно:
+   m = 6 всегда). Эксперимент, снятый с волны, — удалить его строку здесь, в GUARD и TRIGGER. */
+const WAVE3=[
+  ['e11-fade','solo48'],
+  ['e12-explain','nx1'],
+  ['e7-next','topics48'],
+  ['e10-aar','mockfix48'],
+  ['e13-conf','mockfix48'],
+  ['e14-first','out30']];
+const FAMILIES=[FAMILY,WAVE2,WAVE3];
 const GUARD={'e2-socratic':['abandon'],'e4-predict':['watch_done'],   /* ограничители: смотрят на вред, решения «включить» не дают */
   'e5-stuck':['abandon'],
   'e6-gap':['abandon'],
   'e8-back':['abandon'],
-  'e9-bank':['abandon']};
+  'e9-bank':['abandon'],
+  /* волна 2 (e12-explain, e14-first — ограничители в своих скриптах: quit_s, down) */
+  'e11-fade':['abandon'],
+  'e7-next':['abandon'],
+  'e10-aar':['abandon'],
+  'e13-conf':['abandon']};
 const EXPS=LAB.EXPS.filter(x=>x.ext==='tools/analyze-ab.js').map(x=>Object.assign({},x,{
   confirm:FAMILIES.reduce((a,F)=>a.concat(F),[]).filter(f=>f[0]===x.id).map(f=>f[1]), guard:GUARD[x.id]||[] }));
 
@@ -32,8 +48,20 @@ const EXPS=LAB.EXPS.filter(x=>x.ext==='tools/analyze-ab.js').map(x=>Object.assig
 const AUTO=['fail','visit','plan','nudge'];
 /* волна W1–W6: показы приёмов сайтом (нет поля a или a='show') — тоже не действие студента; нажатие (a = go | no | off) и открытие цепочки gap — действие.
    Этих событий до волны не было, поэтому abandon у e1–e4 по прежним событиям считается как раньше. */
-const SHOWN=['stuck','back','bank','aar'];
-const acted=x=>AUTO.indexOf(x.e)<0&&!(SHOWN.indexOf(x.e)>=0&&(x.a==null||x.a==='show'));
+const SHOWN=['stuck','back','bank','aar','fade'];   /* fade (волна 2, F1): показ кнопки a=show — не действие, a=go — действие; до 09.12 событий fade нет — счёт волны 1 прежний */
+/* волна 2 (08.12): событий волны 2 до 09.12 не было. Разбор экспериментов, начатых раньше (H1–H3, волна 1), их не видит — иначе «Сверить» шага (stp),
+   использование (use) и т. п. стали бы «действием» в abandon и «заходом» в d1 с середины эксперимента. Их определения и поток событий — прежние. */
+const W2EV=['rk3res','fade','stp','chk','expl','conf','rkg_start','rkg_done','ig_nk','dzc','use','svy','fin','dzstk','dzq','dzpl','dzout'];   /* fin, stp с m — поведение по шагам (08.12): прежние метрики их не видят, видит m2 */
+/* 08.12: старт волны 2 перенесён на 08.12 — тот же день, что у волны 1, поэтому «волна 1» определяется не датой, а списком: не в WAVE3 */
+const inW2=x=>WAVE3.some(f=>f[0]===x.id);
+/* начало окна эксперимента: фактический старт go (ISO, волна 2 — время выпуска), если записан; иначе 00:00 UTC даты start */
+const t0Of=x=>x.go?Date.parse(x.go):Date.parse(x.start+'T00:00:00Z');
+/* тетради и ДЗ (08.12): события-инструмент wbs, wbr, dzs, dzchk появятся на сайте не раньше 09.12. Эксперименты со стартом до 09.12 (H1–H3, волна 1,
+   волна 2) записаны без них — их разбор эти события не видит: иначе открытие тетради стало бы «действием» в abandon и «заходом» в d1. */
+const W4EV=['wbs','wbr','dzs','dzchk'], W4START='2026-12-09';   /* волна 3 — с 09.12 (решение владельца 08.12) */
+/* подача через наставника (08.12, до старта волны 2): у expl, conf, rk3res свечение — a='show' (не действие), без a — ответ студента (действие) */
+const SHOWA=['expl','conf','rk3res'];
+const acted=x=>AUTO.indexOf(x.e)<0&&!(SHOWN.indexOf(x.e)>=0&&(x.a==null||x.a==='show'))&&!(SHOWA.indexOf(x.e)>=0&&x.a==='show');
 const same=(a,b)=>a.t===b.t&&String(a.sd)===String(b.sd);
 const firstOf=(L,f)=>{ for(const x of L) if(f(x)) return x; return null; };
 const METRICS={
@@ -89,8 +117,58 @@ const METRICS={
   mockfix72:{type:'bin',title:'За 72 ч решил чисто тему, проваленную в пробном РК3 (среди провалившихся хотя бы одну)',
     f:(L,F,asof)=>{ if(F.ts+72*HOUR>asof) return null; const bill=x=>x.e==='res'&&x.src===2&&x.ts>=F.ts&&x.ts<=F.ts+60*MIN;
       const bad=new Set(L.filter(x=>bill(x)&&!x.ok&&x.t).map(x=>x.t)); if(!bad.size) return null;
-      return firstOf(L,x=>x.e==='res'&&bad.has(x.t)&&x.ok&&!x.h&&!bill(x)&&x.ts>F.ts&&x.ts<=F.ts+72*HOUR)?1:0; }}
+      return firstOf(L,x=>x.e==='res'&&bad.has(x.t)&&x.ok&&!x.h&&!bill(x)&&x.ts>F.ts&&x.ts<=F.ts+72*HOUR)?1:0; }},
+  /* ── волна 2 (08.12; analysis каждой записи lk/lib/lab.js): окна 48 ч — данные до 12.12, срез 14.12 ── */
+  /* e7: триггер — первый заход в раздел РК3 (visit pg=rk3) */
+  topics48:{type:'num',title:'Число разных тем, решённых без подсказок за 48 ч после первого захода в РК3 (все, ITT; Уэлч)',
+    f:(L,F,asof)=>{ if(F.ts+48*HOUR>asof) return null; const T=new Set();
+      for(const x of L) if(x.e==='res'&&x.t&&x.ok&&!x.h&&x.ts>F.ts&&x.ts<=F.ts+48*HOUR) T.add(x.t); return T.size; }},
+  /* e10, e13: триггер — первая сверка задачи пробного РК3 (res src=2); тот же билет — res src=2 за 60 мин от триггера */
+  mockfix48:{type:'bin',title:'За 48 ч решил чисто тему, проваленную в пробном РК3 (среди провалившихся хотя бы одну)',
+    f:(L,F,asof)=>{ if(F.ts+48*HOUR>asof) return null; const bill=x=>x.e==='res'&&x.src===2&&x.ts>=F.ts&&x.ts<=F.ts+60*MIN;
+      const bad=new Set(L.filter(x=>bill(x)&&!x.ok&&x.t).map(x=>x.t)); if(!bad.size) return null;
+      return firstOf(L,x=>x.e==='res'&&bad.has(x.t)&&x.ok&&!x.h&&!bill(x)&&x.ts>F.ts&&x.ts<=F.ts+48*HOUR)?1:0; }},
+  mockfail:{type:'bin',title:'Провалил хотя бы одну задачу пробного РК3 в том же билете (проверка баланса для e13)',
+    f:(L,F,asof)=>{ if(F.ts+60*MIN>asof) return null; return firstOf(L,x=>x.e==='res'&&x.src===2&&!x.ok&&x.ts>=F.ts&&x.ts<=F.ts+60*MIN)?1:0; }},
+  /* ── поведение по шагам (поправка 08.12, поле m2 у e1–e9; lk/lib/lab.js → M2). stp с полем m — переход на шаг, fin — дошёл до последнего.
+     F — триггер TRIGGER2: событие и, где нужно, K (шаг, на котором вмешались) и at (момент вмешательства; нет — F.ts) ── */
+  b_adv30:{type:'bin',title:'После момента вмешательства за 30 мин перешёл к следующему шагу того же варианта (не бросил)',
+    f:(L,F,asof)=>{ const at=F.at||F.ts; if(at+30*MIN>asof) return null; return firstOf(L,x=>isStp(x)&&same(x,F)&&x.k>F.K&&x.ts>F.ts&&x.ts<=at+30*MIN)?1:0; }},
+  b_gapadv30:{type:'bin',title:'После «Почему так?» (gap) за 30 мин перешёл к следующему шагу того же варианта (только ветвь on, описательно)',
+    f:(L,F,asof)=>{ const g=firstOf(L,x=>x.e==='gap'&&x.ts>=F.ts); if(!g||g.ts+30*MIN>asof) return null;
+      return firstOf(L,x=>isStp(x)&&same(x,g)&&x.k>(g.k==null?-1:g.k)&&x.ts>g.ts&&x.ts<=g.ts+30*MIN)?1:0; }},
+  b_watchfin:{type:'bin',title:'Досмотрел вариант «Смотрю» до последнего шага за 60 мин (fin m=watch)',
+    f:(L,F,asof)=>{ if(F.ts+60*MIN>asof) return null; return firstOf(L,x=>x.e==='fin'&&x.m==='watch'&&same(x,F)&&x.ts>=F.ts&&x.ts<=F.ts+60*MIN)?1:0; }},
+  b_next48:{type:'bin',title:'За 48 ч начал «Решу сам» (stp m=try) или другую тему (ITT)',
+    f:(L,F,asof)=>{ if(F.ts+48*HOUR>asof) return null; return firstOf(L,x=>isStp(x)&&x.ts>F.ts&&x.ts<=F.ts+48*HOUR&&(x.m==='try'||x.t!==F.t))?1:0; }},
+  b_finnext48:{type:'bin',title:'За 48 ч дошёл до последнего шага другого варианта той же темы (fin; ITT)',
+    f:(L,F,asof)=>{ if(F.ts+48*HOUR>asof) return null; return firstOf(L,x=>x.e==='fin'&&x.t===F.t&&String(x.sd)!==String(F.sd)&&x.ts>F.ts&&x.ts<=F.ts+48*HOUR)?1:0; }},
+  b_fin2h:{type:'bin',title:'За 2 ч дошёл до последнего шага того же варианта (fin)',
+    f:(L,F,asof)=>{ if(F.ts+2*HOUR>asof) return null; return firstOf(L,x=>x.e==='fin'&&same(x,F)&&x.ts>=F.ts&&x.ts<=F.ts+2*HOUR)?1:0; }},
+  b_ret2:{type:'bin',title:'Вернулся на следующий календарный день (МСК) и прошёл ≥ 2 шагов в любой теме',
+    f:(L,F,asof)=>{ const d=mskDay(F.ts); if(mskDayEnd(d+1)>asof) return null; return L.filter(x=>isStp(x)&&mskDay(x.ts)===d+1).length>=2?1:0; }}
 };
+/* m2: триггеры по записи шагов (L — события студента по времени, [t0, t1) — окно) → F или null */
+function isStp(x){ return x.e==='stp'&&x.m!=null; }
+const rk3Stp=x=>isStp(x)&&(x.m==='watch'||x.m==='try');
+function dwell(L,t0,t1,idle){ for(let i=0;i<L.length;i++){ const s=L[i]; if(!(isStp(s)&&s.m==='try'&&s.ts>=t0&&s.ts<t1)) continue;
+    const nx=firstOf(L.slice(i+1),x=>isStp(x)&&x.m==='try'&&same(x,s)); if(!nx||nx.ts-s.ts>=idle*1000) return Object.assign({},s,{K:s.k,at:s.ts+idle*1000}); }
+  return null; }
+function backTwice(L,t0,t1){ const V=new Map();
+  for(const s of L){ if(!(isStp(s)&&s.m==='try'&&s.ts>=t0&&s.ts<t1)) continue; const key=s.t+'|'+s.sd, v=V.get(key)||{prev:null,pp:null,ret:[]}; V.set(key,v);
+    /* возврат на K: K → K−1 → K (шаг перед откатом — тот же K) */
+    if(v.prev&&v.pp&&v.prev.k===s.k-1&&v.pp.k===s.k){ v.ret=v.ret.filter(r=>r.k===s.k&&s.ts-r.ts<=60e3); v.ret.push({k:s.k,ts:s.ts}); if(v.ret.length>=2) return Object.assign({},s,{K:s.k,at:s.ts}); }
+    v.pp=v.prev; v.prev=s; }
+  return null; }
+const TRIGGER2={
+  'e1-nudge':(L,t0,t1)=>dwell(L,t0,t1,(LAB.byId('e1-nudge')||{}).idle||150),
+  'e5-stuck':backTwice,
+  'e6-gap':(L,t0,t1)=>{ const s=firstOf(L,x=>rk3Stp(x)&&x.k<x.n-1&&x.ts>=t0&&x.ts<t1); return s?Object.assign({},s,{K:s.k}):null; },
+  'e4-predict':(L,t0,t1)=>firstOf(L,x=>isStp(x)&&x.m==='watch'&&x.ts>=t0&&x.ts<t1),
+  'e2-socratic':(L,t0,t1)=>firstOf(L,x=>TRIGGER['e2-socratic'](x)&&x.ts>=t0&&x.ts<t1),
+  'e3-plan':(L,t0,t1)=>firstOf(L,x=>TRIGGER['e3-plan'](x)&&x.ts>=t0&&x.ts<t1),
+  'e8-back':(L,t0,t1)=>firstOf(L,x=>TRIGGER['e8-back'](x)&&x.ts>=t0&&x.ts<t1),
+  'e9-bank':(L,t0,t1)=>firstOf(L,x=>TRIGGER['e9-bank'](x)&&x.ts>=t0&&x.ts<t1)};
 const TRIGGER={
   'e2-socratic':x=>x.e==='fail'&&(x.kind==='num'||x.kind==='self'),
   'e3-plan':x=>x.e==='res',
@@ -99,7 +177,12 @@ const TRIGGER={
   'e5-stuck':x=>x.e==='start',
   'e6-gap':x=>x.e==='watch'||x.e==='start',
   'e8-back':x=>x.e==='res'&&!!x.ok&&x.src!==2,   /* экран результата «Решу сам», не пробный РК3 */
-  'e9-bank':x=>x.e==='fail'
+  'e9-bank':x=>x.e==='fail',
+  /* волна 2 */
+  'e11-fade':x=>(x.e==='watch'||x.e==='start')&&!!x.t,
+  'e7-next':x=>x.e==='visit'&&x.pg==='rk3',
+  'e10-aar':x=>x.e==='res'&&x.src===2,
+  'e13-conf':x=>x.e==='res'&&x.src===2
 };
 
 /* ── статистика ── */
@@ -161,11 +244,13 @@ function normalize(rows){ return rows.map(r=>{ const x=Object.assign({},r); if(x
    MurmurHash3 (без него ветви всех экспериментов с двумя ветвями совпадают у всех студентов — см. комментарий в lab.js) */
 const armOf=(lid,x)=>{ const h=LAB.hash(lid+'|'+x.id); return x.arms[(x.hash==='fmix'?LAB.fmix(h):h)%x.arms.length]; };
 
-function analyzeExp(x,ev,o){ o=o||{}; const t0=Date.parse(x.start+'T00:00:00Z'), t1=x.stop?Date.parse(x.stop+'T00:00:00Z')+DAY:Infinity;
+function analyzeExp(x,ev,o){ o=o||{}; const t0=t0Of(x), t1=x.stop?Date.parse(x.stop+'T00:00:00Z')+DAY:Infinity;
   const asof=o.asof||Math.max.apply(null,ev.map(e=>e.ts).concat([0]));
   const by=new Map(); let mism=0;
   for(const e of ev){ const a=e.arms&&e.arms[x.id]; if(x.arms.indexOf(a)<0) continue; if(e.ts<t0) continue;
     if(o.checkArms!==false&&a!==armOf(e.lid,x)){ mism++; continue; }   /* ветвь в записи не по формуле — запись отбрасывается и считается */
+    if(!inW2(x)&&W2EV.indexOf(e.e)>=0) continue;   /* волна 1 и H1–H3 — без событий волны 2 */
+    if(x.start<W4START&&W4EV.indexOf(e.e)>=0) continue;   /* до 09.12 — без событий тетрадей и ДЗ */
     let s=by.get(e.lid); if(!s){ s={arm:a,L:[]}; by.set(e.lid,s); } s.L.push(e); }
   const per={}; x.arms.forEach(a=>{ per[a]={students:0,triggered:0,m:{}}; });
   const names=o.guard?x.guard.slice():x.confirm.concat(x.secondary.filter(m=>x.confirm.indexOf(m)<0));   /* --guard: только ограничители (промежуточный взгляд на вред) */
@@ -189,12 +274,46 @@ function analyzeExp(x,ev,o){ o=o||{}; const t0=Date.parse(x.start+'T00:00:00Z'),
 
 function analyzeAll(rows,o){ o=o||{}; const ev=normalize(rows), list=o.exp?EXPS.filter(x=>x.id===o.exp):EXPS;
   const res=list.map(x=>analyzeExp(x,ev,o));
-  if(!o.blind&&!o.guard){ /* Холм по каждому семейству отдельно — H1–H3 (FAMILY) и волна W1–W6 (WAVE2); только присутствующие в разборе */
-    FAMILIES.forEach(FM=>{ const cells=FM.map(([id,m])=>{ const r=res.find(y=>y.id===id); return r&&r.metrics.find(z=>z.metric===m)||null; });
-      const adj=holm(cells.map(c=>c&&c.p!=null?c.p:null)); cells.forEach((c,i)=>{ if(c) c.pHolm=adj[i]; }); }); }
+  let ext=null;
+  if(!o.blind&&!o.guard){ /* Холм по каждому семейству отдельно — H1–H3 (FAMILY) и волна W1–W6 (WAVE2): только присутствующие в разборе */
+    [FAMILY,WAVE2].forEach(FM=>{ const cells=FM.map(([id,m])=>{ const r=res.find(y=>y.id===id); return r&&r.metrics.find(z=>z.metric===m)||null; });
+      const adj=holm(cells.map(c=>c&&c.p!=null?c.p:null)); cells.forEach((c,i)=>{ if(c) c.pHolm=adj[i]; }); });
+    /* волна 2 (WAVE3): всегда m = 6 — p внешних скриптов из o.extP, нет p (или эксперимент не в разборе) — 1 */
+    if(!o.exp){ const X=o.extP||{}; ext={};
+      const cells=WAVE3.map(([id,m])=>{ const r=res.find(y=>y.id===id); return r&&r.metrics.find(z=>z.metric===m)||null; });
+      const ps=WAVE3.map(([id,m],i)=>{ const c=cells[i]; if(c) return c.p!=null?c.p:1; const v=X[id+'.'+m]; return Number.isFinite(+v)&&v!==null&&v!==''?Math.min(1,Math.max(0,+v)):1; });
+      const adj=holm(ps); WAVE3.forEach(([id,m],i)=>{ if(cells[i]) cells[i].pHolm=adj[i]; else ext[id+'.'+m]={p:X[id+'.'+m]!=null?ps[i]:null,pHolm:adj[i]}; }); } }
   /* e1-nudge — своим разбором, со слепотой до minN (lk/lib/lab.js) */
   let e1=null; if(!o.exp||o.exp==='e1-nudge'){ try{ e1=LAB.analyze('e1-nudge',ev,o.asof); }catch(e){ e1=null; } }
-  return {exps:res,e1,events:ev.length}; }
+  /* m2 (поправка 08.12): поведенческие главные метрики e1–e9; Холм по семейству M2 — главные m2 присутствующих; --guard — без m2 */
+  let m2=null; if(!o.guard){ m2=(o.exp?M2EXPS.filter(x=>x.id===o.exp):M2EXPS).map(x=>analyzeM2(x,ev,o));
+    if(!o.blind){ const cells=m2.map(r=>r.metrics.find(z=>z.metric===r.m2)||null), adj=holm(cells.map(c=>c&&c.p!=null?c.p:null)); cells.forEach((c,i)=>{ if(c) c.pHolm=adj[i]; }); } }
+  return {exps:res,e1,events:ev.length,wave3ext:ext,m2}; }
+
+/* ── m2: поведенческие главные метрики e1–e9 (поправка 08.12). Окно — с выпуска записи stp: первое stp с полем m в данных (o.m2from — вручную).
+   Студент входит, если хоть одна его запись несёт ветвь эксперимента; ветвь — по формуле (не совпала с записью — студент отброшен и посчитан);
+   все события студента — и после стопа (исходы 48 ч и «следующий день» выходят за стоп). --blind — только объёмы. ── */
+const M2EXPS=LAB.EXPS.filter(x=>x.m2);
+function behFrom(ev,o){ if(o&&o.m2from) return o.m2from; let t=Infinity; for(const e of ev) if(isStp(e)&&e.ts<t) t=e.ts; return t; }
+function analyzeM2(x,ev,o){ o=o||{}; const from=behFrom(ev,o), t0=Math.max(x.go?Date.parse(x.go):Date.parse(x.start+'T00:00:00Z'),from),
+    t1=x.stop?Date.parse(x.stop+'T00:00:00Z')+DAY:Infinity, asof=o.asof||Math.max.apply(null,ev.map(e=>e.ts).concat([0]));
+  const by=new Map(), bad=new Set();
+  for(const e of ev){ let s=by.get(e.lid); if(!s){ s={L:[],in:false}; by.set(e.lid,s); } s.L.push(e);
+    const a=e.arms&&e.arms[x.id]; if(x.arms.indexOf(a)>=0){ s.in=true; if(a!==armOf(e.lid,x)) bad.add(e.lid); } }
+  const names=[x.m2.primary].concat(x.m2.secondary||[]), per={}; x.arms.forEach(a=>{ per[a]={students:0,triggered:0,m:{}}; });
+  for(const [lid,s] of by){ if(!s.in||bad.has(lid)) continue; const P=per[armOf(lid,x)]; P.students++; if(!Number.isFinite(t0)) continue;
+    s.L.sort((p,q)=>p.ts-q.ts); const F=TRIGGER2[x.id](s.L,t0,t1); if(!F) continue; P.triggered++;
+    for(const m of names){ const v=METRICS[m].f(s.L,F,asof); if(v!=null) (P.m[m]=P.m[m]||[]).push(v); } }
+  const ctrl=x.control, tr=x.arms.find(a=>a!==ctrl);
+  const out={id:x.id,m2:x.m2.primary,few:!!x.m2.few,from:Number.isFinite(from)?new Date(from).toISOString():null,asof:new Date(asof).toISOString(),armMismatch:bad.size,
+    students:Object.fromEntries(x.arms.map(a=>[a,per[a].students])),triggered:Object.fromEntries(x.arms.map(a=>[a,per[a].triggered])),arms:x.arms,control:ctrl,metrics:[]};
+  if(o.blind) return out;
+  for(const m of names){ const v1=per[tr].m[m]||[], v0=per[ctrl].m[m]||[], k1=v1.reduce((a,b)=>a+b,0), k0=v0.reduce((a,b)=>a+b,0);
+    const r={metric:m,title:METRICS[m].title,type:'bin',role:m===x.m2.primary?'главная m2':'вторичная m2',
+      arms:{[ctrl]:Object.assign({k:k0,n:v0.length},wilson(k0,v0.length)),[tr]:Object.assign({k:k1,n:v1.length},wilson(k1,v1.length))}};
+    if(v1.length&&v0.length){ r.diff=newcombe(k1,v1.length,k0,v0.length); const P=pBin(k1,v1.length,k0,v0.length); r.p=P.p; r.test=P.test; }
+    out.metrics.push(r); }
+  return out; }
 
 /* ── вывод ── */
 const f1=v=>v==null?'—':(Math.round(v*1000)/10).toFixed(1).replace('.',',')+' %';
@@ -212,7 +331,20 @@ function markdown(R){ const L=[];
         (m.diff?fpp(m.diff.d)+' ['+fpp(m.diff.lo)+'; '+fpp(m.diff.hi)+']':'—')+' | '+fp(m.p)+(m.test?' ('+m.test+')':'')+' | '+(m.pHolm!=null?fp(m.pHolm):'')+' |');
       else L.push('| `'+m.metric+'` '+m.title+' | '+m.role+' | n='+A.n+', среднее '+fn(A.mean)+' | n='+B.n+', среднее '+fn(B.mean)+' | '+fn(m.diff.d)+' ['+fn(m.diff.lo)+'; '+fn(m.diff.hi)+'] | '+fp(m.p)+' (Уэлч) | |'); }
     L.push(''); }
+  if(R.wave3ext&&Object.keys(R.wave3ext).length){ L.push('## Волна 2 — внешние разборы в семействе Холма WAVE3 (m = 6)','');
+    Object.keys(R.wave3ext).forEach(k=>{ const v=R.wave3ext[k]; L.push('- `'+k+'`: p = '+(v.p==null?'нет (в поправке — 1; передать --extp)':fp(v.p))+' · p (Холм WAVE3) = '+fp(v.pHolm)); }); L.push(''); }
   if(R.e1) L.push('## e1-nudge (по своей предрегистрации, lk/lib/lab.js)','',LAB.report(R.e1),'');
+  if(R.m2&&R.m2.length){ L.push('## Поведенческие главные метрики m2 (поправка 08.12; сверка — вторичная)','',
+      'Окно — с выпуска записи stp: '+(R.m2[0].from||'записи stp в данных нет')+'. Холм — по семейству M2 (главные m2).','');
+    for(const r of R.m2){ const tr=r.arms.find(a=>a!==r.control);
+      L.push('### '+r.id+' · `'+r.m2+'`'+(r.few?' — **мало данных** (запуск от сверки)':''),'','студентов: '+r.arms.map(a=>a+' '+r.students[a]).join(', ')+
+        ' · с триггером m2: '+r.arms.map(a=>a+' '+r.triggered[a]).join(', ')+(r.armMismatch?' · отброшено с чужой ветвью: '+r.armMismatch:''),'');
+      if(!r.metrics.length){ L.push('_Слепой срез: исходы скрыты._',''); continue; }
+      L.push('| Метрика | Роль | '+r.control+' (контроль) | '+tr+' | Разница, п. п. [95 % ДИ] | p | p (Холм M2) |','|---|---|---|---|---|---|---|');
+      for(const m of r.metrics){ const A=m.arms[r.control], B=m.arms[tr];
+        L.push('| `'+m.metric+'` '+m.title+' | '+m.role+' | '+A.k+'/'+A.n+' = '+f1(A.p)+' | '+B.k+'/'+B.n+' = '+f1(B.p)+' | '+(m.diff?fpp(m.diff.d)+' ['+fpp(m.diff.lo)+'; '+fpp(m.diff.hi)+']':'—')+
+          ' | '+fp(m.p)+(m.test?' ('+m.test+')':'')+' | '+(m.pHolm!=null?fp(m.pHolm):'')+' |'); }
+      L.push(''); } }
   return L.join('\n'); }
 
 function powerTable(p0s,ns,alpha,power){ const L=['| p₀ \\ n на ветвь | '+ns.join(' | ')+' |','|---|'+ns.map(()=>'---').join('|')+'|'];
@@ -253,10 +385,26 @@ function synth(o){ o=o||{}; const N=o.students||800, seed=o.seed||1, r=rng(seed*
       put('visit',ts-60e3,{pg:'rk3'}); const sh=topics.slice().sort(()=>r2()-0.5).slice(0,3);
       sh.forEach((t,j)=>{ const ok=r2()<0.5; put('res',ts+j*3*MIN,{t,ok:ok?1:0,h:0,src:2});
         if(!ok&&r2()<fx[arms['e10-aar']==='on'?1:0]){ const u=ts+(1+Math.floor(r2()*48))*HOUR; put('start',u,{t,sd:'m'+i+j}); put('res',u+9*MIN,{t,sd:'m'+i+j,ok:1,h:0}); } }); } }
+  /* o.w2 (волна 2, 08.12): ещё 50 % студентов с 09.12 — заход в РК3, «Смотрю» / «Решу сам», темы и пробный РК3 с эффектами e11, e7, e10, e13.
+     Отдельный генератор и отдельные студенты: данные без o.w2 — прежние. */
+  if(o.w2){ const r3=rng(seed*71+5), T2=Date.parse('2026-12-09T06:00:00Z'), W=Object.assign({fade:[0.2,0.3],topics:[1.0,1.4],aar:[0.35,0.5],conf:[0.35,0.45]},o.w2eff||{});
+    for(let i=0;i<Math.round(N*0.5);i++){ const lid=lidOf(200000+i,seed), arms={}; EXPS.forEach(x=>{ arms[x.id]=armOf(lid,x); });
+      const put=(e,ts,f)=>rows.push(Object.assign({lid,e,ts,arms},f||{})), ts=T2+Math.floor(r3()*2*DAY), t=topics[Math.floor(r3()*topics.length)];
+      put('visit',ts,{pg:'rk3'}); put('watch',ts+MIN,{t,sd:'v'+i}); if(r3()<0.8) put('watch_end',ts+11*MIN,{t,sd:'v'+i});
+      if(arms['e11-fade']==='on'){ put('fade',ts+2*MIN,{t,sd:'v'+i,a:'show'}); if(r3()<0.5) put('fade',ts+3*MIN,{t,sd:'v'+i,k:3,a:'go'}); }
+      if(r3()<W.fade[arms['e11-fade']==='on'?1:0]){ put('start',ts+6*HOUR,{t,sd:'f'+i}); put('res',ts+6*HOUR+9*MIN,{t,sd:'f'+i,ok:1,h:0}); }
+      /* e7: число разных тем без подсказок за 48 ч — Пуассон со средним по ветви */
+      const lam=W.topics[arms['e7-next']==='engine'?1:0]; let k=0, pr=Math.exp(-lam), c=pr; const u=r3(); while(u>c&&k<4){ k++; pr*=lam/k; c+=pr; }
+      topics.slice().sort(()=>r3()-0.5).slice(0,k).forEach((tt,j)=>{ const u2=ts+(8+j*3)*HOUR; put('start',u2,{t:tt,sd:'g'+i+j}); put('res',u2+7*MIN,{t:tt,sd:'g'+i+j,ok:1,h:0}); });
+      if(r3()<0.5){ const tm=ts+20*HOUR, sh=topics.slice().sort(()=>r3()-0.5).slice(0,3), conf=arms['e13-conf']==='on';
+        sh.forEach((tt,j)=>{ if(conf) put('conf',tm+j*3*MIN-30e3,{t:tt,L:'abv'[j],c:1+Math.floor(r3()*3)}); const ok=r3()<0.5; put('res',tm+j*3*MIN,{t:tt,ok:ok?1:0,h:0,src:2});
+          const p=(W.aar[arms['e10-aar']==='on'?1:0]+W.conf[conf?1:0])/2;
+          if(!ok&&r3()<p){ const u3=tm+(2+Math.floor(r3()*40))*HOUR; put('start',u3,{t:tt,sd:'h'+i+j}); put('res',u3+9*MIN,{t:tt,sd:'h'+i+j,ok:1,h:0}); } });
+        if(arms['e10-aar']==='on') put('aar',tm+10*MIN,{n:1,a:'show'}); } } }
   return rows; }
 
 
-const M={EXPS,FAMILY,WAVE2,GUARD,METRICS,TRIGGER,analyzeAll,analyzeExp,armOf,synth,normalize,markdown,powerTable,
+const M={EXPS,FAMILY,WAVE2,WAVE3,GUARD,W4EV,t0Of,METRICS,TRIGGER,TRIGGER2,M2EXPS,analyzeM2,analyzeAll,analyzeExp,armOf,synth,normalize,markdown,powerTable,
   stat:{normCdf,normInv,wilson,newcombe,propZ,fisher,pBin,welch,holm,srm,tTwoSided,tInv,nPerArm,mde},mskDay};
 if(typeof module!=='undefined'&&module.exports) module.exports=M; else self.LABAB=M;
 })();
