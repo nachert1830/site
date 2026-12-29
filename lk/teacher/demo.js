@@ -12,6 +12,13 @@ const cell=(n,v)=>n<5?hidden:{n,v};
 const share=(n,d)=>Math.round(100*n/d)/100;
 const count=n=>n<5?'<5':n;
 
+/* Шаги примера — те же тексты, что даёт настоящий кабинет (server/lib/teacher/names.js; сверяет server/test/teacher-path.test.js) */
+const STEPS={
+  'ДЗ 3 · Пирамида и замена плоскостей':{"part":"а) высота","stepName":"Вершина S на новом виде","goal":"Та же процедура для вершины S.","check":"Расстояние S₄ от новой оси — высота S над π₁ (её z), взятая с фронтальной проекции.","note":"","link":"#/ng3"},
+  'ДЗ 2 · Многогранник по условиям':{"part":"","stepName":"","goal":"","check":"","note":"название зависит от варианта: «Перпендикуляр n к плоскости α в точке A» (варианты 1–10); «Плоскость μ ⟂ BC через K» (варианты 11–20); «Вершина B = EF ∩ μ» (варианты 21–30)","link":"#/ng2"},
+  'ДЗ 1 · Построение плоских фигур':{"part":"","stepName":"Высота AK ⟂ MN","goal":"","check":"На главной проекции угол между AK и MN — прямой (приложи угольник); K — на обеих проекциях MN, на одной линии связи.","note":"","link":"#/ng1"}
+};
+const where=topic=>{ const part=(STEPS[topic]||{}).part||''; return {p:part?1:0,part}; };
 // Одна попытка на тему за неделю. На последней неделе трое перестали заниматься.
 function lesson(i){
   const n=i===5?24:27;
@@ -21,17 +28,21 @@ function lesson(i){
     ['ДЗ 1 · Построение плоских фигур',2,5,18,n],
     ['РК 2 · Следы плоскости',1,2,2,4]
   ].map(([topic,step,drops,ok,total])=>({
-    topic,students:cell(total,total),correct:cell(total,share(ok,total)),checks:cell(total,total),
+    topic,title:topic,students:cell(total,total),correct:cell(total,share(ok,total)),checks:cell(total,total),
     hints:cell(total,share(total-ok,total)),dropShare:cell(total,share(drops,total)),
-    dropStep:cell(drops,step),dropSteps:drops<5?[]:[{step,...cell(drops,drops)}]
+    dropStep:drops<5?hidden:{n:drops,v:step,...where(topic)},dropSteps:drops<5?[]:[{step,...where(topic),...cell(drops,drops)}]
   }));
   const asks=n+10, give=10-i;
+  const partial=i>0&&i<5;
   const classes=[['hint',n],['give',give],['why',i]].filter(([,k])=>k)
-    .map(([cls,k])=>k<5?{cls,...hidden}:{cls,n:k,v:share(k,asks),asks:k});
+    .map(([cls,k])=>k<5?{cls,...hidden}:partial?{cls,n:k}:{cls,n:k,v:share(k,asks),asks:k});
   const ai={classes,asks:cell(n,asks),giveShare:cell(give,share(give,asks)),giveAsks:cell(give,give),
     refused:cell(give,give),refusedShare:cell(give,1)};
   const checks=3*n+4;
-  return {topics,ai,row:{week:avail[5-i],active:cell(n,n),checks:cell(n,checks),
+  const seminar=topics.filter(t=>!t.dropShare.hidden&&!t.dropStep.hidden).sort((a,b)=>b.dropShare.v-a.dropShare.v).slice(0,3).map(t=>{
+    return {topic:t.topic,title:t.title,step:t.dropStep.v,...STEPS[t.topic],share:t.dropShare};
+  });
+  return {topics,seminar,ai,row:{week:avail[5-i],active:cell(n,n),checks:cell(n,checks),
     correct:cell(n,share(10+9+2*i+18+2,checks)),aiAsks:ai.asks}};
 }
 const lessons=Array.from({length:6},(_,i)=>lesson(i));
@@ -40,19 +51,19 @@ function panel(g,w){
   const week=avail.includes(w)?w:avail[0], from=Date.parse(week)-MSK;
   const l=g.initial?lessons[5-avail.indexOf(week)]:null;
   return {group:groupOf(g),k:5,week,from,to:from+WEEK,avail,members:count(g.students.length),
-    cohort:g.initial?27:'<5',changed:false,active:l?l.row.active:hidden,topics:l?l.topics:[],
+    cohort:g.initial?27:'<5',changed:false,active:l?l.row.active:hidden,topics:l?l.topics:[],seminar:l?l.seminar:[],
     ai:l?l.ai:{classes:[],asks:hidden,giveShare:hidden,giveAsks:hidden,refused:hidden,refusedShare:hidden},
     weeks:g.initial?lessons.map(x=>x.row):[]};
 }
 
 // Формат CSV и тексты согласия сверяются с server/lib/teacher в тесте.
 function toCsv(A){ const out=[['раздел','ключ','метрика','значение','студентов']];
-  const add=(sec,key,met,c)=>out.push([sec,key,met,c&&!c.hidden?c.v:'мало данных',c&&!c.hidden?c.n:'']);
+  const add=(sec,key,met,c)=>out.push([sec,key,met,c&&!c.hidden?(c.v==null?'доля скрыта':c.v):'мало данных',c&&!c.hidden?c.n:'']);
   add('период',A.week,'неделя (пн–вс МСК)',{v:A.week,n:''}); add('группа','','вступили с согласием',{v:A.members,n:''});
   add('группа','','активных студентов',A.active);
-  A.topics.forEach(t=>{ add('тема',t.topic,'студентов',t.students); add('тема',t.topic,'сверок',t.checks); add('тема',t.topic,'доля верных сверок',t.correct);
-    add('тема',t.topic,'подсказок в среднем',t.hints); add('тема',t.topic,'доля брошенных решений',t.dropShare); add('тема',t.topic,'чаще бросают на шаге',t.dropStep);
-    t.dropSteps.forEach(s=>add('шаг',t.topic+' / шаг '+s.step,'бросили на шаге',s)); });
+  A.topics.forEach(t=>{ const name=t.title||t.topic; add('тема',name,'студентов',t.students); add('тема',name,'сверок',t.checks); add('тема',name,'доля верных сверок',t.correct);
+    add('тема',name,'подсказок в среднем',t.hints); add('тема',name,'доля брошенных решений',t.dropShare); add('тема',name,'чаще бросают на шаге',t.dropStep);
+    t.dropSteps.forEach(s=>add('шаг',name+(s.part?' / '+s.part:'')+' / шаг '+s.step,'бросили на шаге',s)); });
   A.ai.classes.forEach(c=>add('вопросы ИИ',c.cls,'доля вопросов',c));
   add('вопросы ИИ','всего','вопросов',A.ai.asks); add('вопросы ИИ','дай ответ','доля просьб готового ответа',A.ai.giveShare);
   add('вопросы ИИ','дай ответ','просьб готового ответа',A.ai.giveAsks); add('вопросы ИИ','дай ответ','ИИ отклонил',A.ai.refused); add('вопросы ИИ','дай ответ','доля отклонённых',A.ai.refusedShare);
