@@ -20,6 +20,9 @@ function view(ui){
     choices:lst(ui.choices,3).filter(function(c){ return c&&typeof c.topic==='string'&&str(c.label); }).map(function(c){ return {topic:c.topic, label:str(c.label,80)}; }),
     recall:null, rate:ui.ask&&ui.ask.rate===true&&typeof ui.did==='string'?ui.did:null};
   if(ui.state==='recall'&&ui.recall&&str(ui.recall.q)) v.recall={q:str(ui.recall.q), options:lst(ui.recall.options,3).filter(function(o){ return o&&/^[abc]$/.test(o.id)&&str(o.text); }).map(function(o){ return {id:o.id, text:str(o.text,300)}; })};
+  /* наставник-модель (server/lib/agent/ask/lead.js): быстрые ответы, что подсветить на чертеже, сверка, передача человеку — только когда их прислал сервер */
+  var L=ui.lead; if(L&&typeof L==='object') v.lead={move:str(L.move,12), fixed:L.fixed===true, card:L.card===true, human:L.human===true, say:lst(L.say,2).map(function(x){ return str(x,44); }).filter(Boolean),
+    hl:lst(ui.hl,6).filter(function(x){ return typeof x==='string'&&/^[A-Za-z][₀-₉]*[′″‴]?$/.test(x); })};
   return v.text||v.buttons.length||v.choices.length||v.recall?v:null; }
 
 /* тело хода /turn по месту студента */
@@ -27,12 +30,12 @@ function body(p,x){ var b={task:{id:p.t, seed:p.seed}, k:p.k, mode:p.mode==='wat
 
 /* логика шторки без DOM. D: {M — window.Marmelad, now(), change(s) — перерисовать} */
 function create(D){ var M=D.M, now=D.now||Date.now, change=D.change||function(){};
-  var s={on:false, ask:false, bridge:false, pos:'closed', log:[], offer:null, busy:false, err:false, consent:null, openedAt:0};
+  var s={on:false, ask:false, bridge:false, pos:'closed', log:[], offer:null, busy:false, err:false, openedAt:0};
   function ch(){ try{ change(s); }catch(e){} }
   function here(){ try{ return M.here&&M.here(); }catch(e){ return null; } }
   function take(ui){ if(!s.on) return; var v=view(ui); if(!v) return;
     if(v.offer){ if(s.pos==='closed'){ s.offer=v.offer; ch(); } return; }
-    s.log.push({who:'ag', text:v.text, buttons:v.buttons, choices:v.choices, recall:v.recall, rate:v.rate, shownAt:now()}); if(s.log.length>60) s.log.splice(0,s.log.length-60);
+    s.log.push({who:'ag', text:v.text, buttons:v.buttons, choices:v.choices, recall:v.recall, rate:v.rate, lead:v.lead||null, shownAt:now()}); if(s.log.length>60) s.log.splice(0,s.log.length-60);
     s.offer=null; if(v.open&&s.pos==='closed'){ s.pos='half'; s.openedAt=now(); }   /* агент открывает сам не больше чем наполовину */
     ch(); }
   function run(pr){ s.busy=true; s.err=false; ch();
@@ -46,7 +49,6 @@ function create(D){ var M=D.M, now=D.now||Date.now, change=D.change||function(){
       s.pos='half'; s.openedAt=now(); s.offer=null;
       if(p){ M.open(p,src==='offer'?'offer':'self'); M.pos(p,'closed','half'); }
       if(src==='offer'&&off&&p){ M.offer(p,'go',off.mo); run(M.turn(body(p,{offer:off.mo}))); }
-      if(s.bridge&&!s.consent&&M.consent) Promise.resolve(M.consent()).then(function(c){ if(c&&typeof c==='object'){ s.consent={on:c.on===true&&c.stale!==true, cur:c.cur, text:str(c.text,6000)}; ch(); } },function(){});
       ch(); },
     dismiss:function(){ var p=here(), off=s.offer; if(!off) return; s.offer=null; if(p) M.offer(p,'no',off.mo); ch(); },
     close:function(from){ if(s.pos==='closed') return; var p=here(); if(p){ M.pos(p,s.pos,'closed'); M.close(p,now()-s.openedAt,from); } s.pos='closed'; ch(); },
@@ -57,8 +59,7 @@ function create(D){ var M=D.M, now=D.now||Date.now, change=D.change||function(){
     act:function(a){ var p=here(); if(!s.on||!p||s.busy||typeof a!=='string') return null; M.act(p,a,'go'); return run(M.turn(body(p,{act:a}))); },
     topic:function(t){ var p=here(); if(!s.on||!s.ask||!p||s.busy||typeof t!=='string') return null; return run(M.ask(p,{topic:t})); },
     pick:function(id){ var p=here(), last=s.log[s.log.length-1]; if(!p||!last||!last.recall) return; M.recall(p,id,now()-(last.shownAt||now())); last.recall=null; ch(); },
-    rate:function(good){ var last=s.log[s.log.length-1]; if(!last||!last.rate) return; M.rate(last.rate,good===true); last.rate=null; last.rated=true; ch(); },
-    agree:function(on){ if(!s.consent) return; s.consent.on=!!on; ch(); return on?M.agree(s.consent.cur):M.revoke(); }
+    rate:function(good){ var last=s.log[s.log.length-1]; if(!last||!last.rate) return; M.rate(last.rate,good===true); last.rate=null; last.rated=true; ch(); }
   };
   return A; }
 
@@ -83,18 +84,29 @@ function start(){ if(!root.Marmelad) return; var one=!!root.ONE_AGENT;
   C.init().then(function(on){ if(!on) return; R=C; if(!one) build(); if(one) drawOne(C.state()); else draw(C.state()); }); }
 function esc(x){ return String(x==null?'':x).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
 var ONE={off:null, busy:false, err:false, obs:null, wait:0};
-function oneHTML(m,s){ var h='<p>'+esc(m.text)+'</p>', b=[];
+/* подписи из ответа — живые: касание мигает этой точкой на чертеже */
+function pts(text,hl){ var h=esc(text); if(!hl.length) return h; var L=hl.slice().sort(function(a,b){ return b.length-a.length; }), re;
+  try{ re=new RegExp('(^|[^A-Za-zА-Яа-яЁё0-9₀-₉′″‴])('+L.join('|')+')(?![A-Za-zА-Яа-яЁё0-9₀-₉′″‴;])','g'); }catch(e){ return h; }
+  return h.replace(re,function(_,a,l){ return a+'<button type="button" class="ld-pt" data-ld-pt="'+l+'" aria-label="Показать '+l+' на чертеже">'+l+'</button>'; }); }
+function svgNow(){ var a=d.querySelectorAll('.pl-paper svg.dwg,.pl-paper svg,.igb-pic svg'); for(var i=0;i<a.length;i++){ var b=a[i].getBoundingClientRect(); if(b.width>40&&b.bottom>0&&b.top<root.innerHeight) return a[i]; } return a[0]||null; }
+function flash(L){ try{ var v=svgNow(); if(v&&root.ORIGIN&&ORIGIN.hl) ORIGIN.hl(v,L); }catch(e){} }
+function leadHTML(m){ var L=m.lead, h='<p class="ld-t">'+pts(m.text,L.hl)+'</p>';
+  if(L.human||/^(explain|near|check)$/.test(L.move)) h+='<p class="ld-ok">'+esc(t(L.human?'leadHuman':L.fixed?'leadFixed':'leadOk'))+(L.card?' · '+esc(t('leadCard')):'')+'</p>';
+  var b=L.say.map(function(x){ return '<button type="button" class="rk3t-ch" data-ld-say="'+esc(x)+'">'+esc(x)+'</button>'; });
+  if(L.human) b.push('<a class="rk3t-a pri" href="#/ask">'+esc(t('leadAsk'))+'</a>');
+  return h+(b.length?'<div class="rk3t-acts">'+b.join('')+'</div>':''); }
+function oneHTML(m,s){ if(m.lead) return leadHTML(m); var h='<p>'+esc(m.text)+'</p>', b=[];
   if(m.recall){ h+='<p><b>'+esc(t('recallTitle'))+'.</b> '+esc(m.recall.q)+'</p>'; m.recall.options.forEach(function(o){ b.push('<button type="button" class="rk3t-a" data-sht-pick="'+esc(o.id)+'">'+esc(o.text)+'</button>'); }); }
   if(m.choices.length){ h+='<p>'+esc(t('clarify'))+'</p>'; m.choices.forEach(function(c){ b.push('<button type="button" class="rk3t-a" data-sht-topic="'+esc(c.topic)+'">'+esc(c.label)+'</button>'); }); }
   m.buttons.forEach(function(x){ b.push('<button type="button" class="rk3t-a" data-sht-act="'+esc(x.act)+'">'+esc(x.label)+'</button>'); });
   if(m.rate){ b.push('<button type="button" class="rk3t-a" data-sht-rate="1">'+esc(t('rateUp'))+'</button>'); b.push('<button type="button" class="rk3t-a" data-sht-rate="0">'+esc(t('rateDown'))+'</button>'); }
   if(b.length) h+='<div class="rk3t-acts">'+b.join('')+'</div>';
-  if(s.bridge&&s.consent&&!s.consent.on) h+='<label class="rk3t-cons"><input type="checkbox" data-sht-cons> '+esc(t('consentLabel'))+'</label>';
   return h; }
 function oneBind(el){ function on(sel,f){ el.querySelectorAll(sel).forEach(function(b){ b.addEventListener('click',function(){ f(b); }); }); }
   on('[data-sht-act]',function(b){ R.act(b.getAttribute('data-sht-act')); }); on('[data-sht-topic]',function(b){ R.topic(b.getAttribute('data-sht-topic')); });
   on('[data-sht-pick]',function(b){ R.pick(b.getAttribute('data-sht-pick')); }); on('[data-sht-rate]',function(b){ R.rate(b.getAttribute('data-sht-rate')==='1'); });
-  var cb=el.querySelector('[data-sht-cons]'); if(cb) cb.addEventListener('change',function(){ R.agree(cb.checked); }); }
+  on('[data-ld-pt]',function(b){ flash([b.getAttribute('data-ld-pt')]); });
+  on('[data-ld-say]',function(b){ var q=b.getAttribute('data-ld-say'); if(R.state().busy) return; try{ root.RK3T.lk({q:q, pend:1}); }catch(e){} R.send(q); }); }
 /* окно Мармелада закрыли — шторка тоже закрыта (позиция и время открытия — в события агента, как у своей панели) */
 function oneWatch(s){ if(s.pos==='closed'||ONE.obs) return; var w=d.querySelector('section.rk3t'); if(!w||!root.MutationObserver) return;
   ONE.obs=new MutationObserver(function(){ if(!w.classList.contains('on')&&R&&R.state().pos!=='closed'){ R.close('x'); } if(!R||R.state().pos==='closed'){ ONE.obs.disconnect(); ONE.obs=null; } });
@@ -104,7 +116,7 @@ function drawOne(s){ if(!oneOk()){ oneWait(); return; } var K=root.RK3T;
     if(s.offer&&s.pos==='closed'&&ONE.off!==s.offer){ ONE.off=s.offer; var o=s.offer;
       if(root.TUTORGLOW&&TUTORGLOW.glow) TUTORGLOW.glow({id:'sht:'+String(o.mo||''), text:o.text, go:t('offerGo'), no:t('offerNo'), onGo:function(){ R.open('offer'); }, onNo:function(){ R.dismiss(); }}); }
     if(s.busy&&!ONE.busy) K.lk({pend:1}); ONE.busy=s.busy;
-    s.log.forEach(function(m){ if(m.who!=='ag'||m.one) return; m.one=1; K.lk({h:oneHTML(m,s), hs:'<p>'+esc(m.text)+'</p>', bind:oneBind}); ONE.last=m.text; root.AG_SHOWN=m.text; });   /* ответ уже в окне: тот, кто спрашивал (luka.js), второй раз его не печатает */
+    s.log.forEach(function(m){ if(m.who!=='ag'||m.one) return; m.one=1; K.lk({h:oneHTML(m,s), hs:'<p>'+esc(m.text)+'</p>', bind:oneBind}); ONE.last=m.text; root.AG_SHOWN=m.text; if(m.lead&&m.lead.hl.length) setTimeout(function(){ flash(m.lead.hl); },350); });   /* ответ уже в окне: тот, кто спрашивал (luka.js), второй раз его не печатает */
     if(s.err&&!s.busy&&!ONE.err) K.lk({h:'<p>'+esc(t('failed'))+'</p>'}); ONE.err=s.err&&!s.busy;
     oneWatch(s);
   }catch(e){} }
@@ -124,16 +136,17 @@ function build(){
   var x=btn('sht-close',t('close'),function(){ R.close('x'); }); x.setAttribute('aria-label',t('closeAria')); head.appendChild(x);
   W.log=el('div','sht-log'); W.log.setAttribute('aria-live','polite'); W.log.setAttribute('role','log');
   W.acts=el('div','sht-acts');
-  W.consent=el('div','sht-consent'); W.consent.hidden=true;
   W.form=el('form','sht-form'); W.form.hidden=true;
   var lab=el('label','sht-label',t('inputLabel')); lab.htmlFor='shtIn';
   W.input=el('textarea','sht-input'); W.input.id='shtIn'; W.input.rows=2; W.input.maxLength=1500; W.input.placeholder=t('inputPlaceholder');
   W.input.setAttribute('autocomplete','off'); W.input.setAttribute('spellcheck','true');
   W.send=el('button','sht-send',t('send')); W.send.type='submit';
   W.form.appendChild(lab); W.form.appendChild(W.input); W.form.appendChild(W.send);
-  W.form.addEventListener('submit',function(e){ e.preventDefault(); var v=W.input.value; if(R.send(v)) W.input.value=''; });
+  /* свой вопрос — сначала один раз про согласие (ask-once.js), потом тот же текст уходит сам */
+  var post=function(v){ if(R.send(v)&&W.input.value===v) W.input.value=''; };
+  W.form.addEventListener('submit',function(e){ e.preventDefault(); var v=W.input.value, A=root.AskOnce; if(A&&v.trim()&&A.state()==null) A.ensure(v).then(function(){ post(v); }); else post(v); });
   W.input.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); if(W.form.requestSubmit) W.form.requestSubmit(); else W.send.click(); } });
-  W.panel.appendChild(head); W.panel.appendChild(W.log); W.panel.appendChild(W.acts); W.panel.appendChild(W.consent); W.panel.appendChild(W.form);
+  W.panel.appendChild(head); W.panel.appendChild(W.log); W.panel.appendChild(W.acts); W.panel.appendChild(W.form);
   box.appendChild(W.offer); box.appendChild(W.launch); box.appendChild(W.panel); d.body.appendChild(box);
   d.addEventListener('keydown',function(e){ if(e.key==='Escape'&&R&&R.state().pos!=='closed'){ e.stopPropagation(); R.close('esc'); } },true);
   W.wasPos='closed'; }
@@ -161,17 +174,6 @@ function draw(s){ if(!W.panel) return;
     if(last.rate){ W.acts.appendChild(btn('sht-btn sht-rate sht-rate-up',t('rateUp'),function(){ R.rate(true); })); W.acts.appendChild(btn('sht-btn sht-rate sht-rate-down',t('rateDown'),function(){ R.rate(false); })); }
     else if(last.rated) W.acts.appendChild(el('p','sht-status',t('rateThanks'))); }
   W.acts.hidden=!W.acts.childNodes.length;
-  /* согласие: только при bridge:1, галочка снята, пока студент сам не поставил */
-  W.consent.hidden=!s.consent;
-  if(s.consent&&!W.consent.firstChild){
-    var cb=el('input','sht-consent-box'); cb.type='checkbox'; cb.id='shtConsent'; cb.checked=false;
-    cb.addEventListener('change',function(){ R.agree(cb.checked); });
-    var cl=el('label','sht-consent-label',t('consentLabel')); cl.htmlFor='shtConsent';
-    var more=el('p','sht-consent-text'); more.hidden=true; more.id='shtConsentText';
-    var mb=btn('sht-consent-more',t('consentMore'),function(){ more.hidden=!more.hidden; mb.textContent=more.hidden?t('consentMore'):t('consentLess'); mb.setAttribute('aria-expanded',more.hidden?'false':'true'); });
-    mb.setAttribute('aria-controls','shtConsentText'); mb.setAttribute('aria-expanded','false');
-    W.consent.appendChild(cb); W.consent.appendChild(cl); W.consent.appendChild(mb); W.consent.appendChild(more); W.cbox=cb; W.ctext=more; }
-  if(s.consent&&W.cbox){ W.cbox.checked=s.consent.on===true; W.ctext.textContent=s.consent.text||''; }
   /* поле вопроса: только при ask:1 и известном шаге */
   W.form.hidden=!(s.ask&&p); W.input.disabled=s.busy; W.send.disabled=s.busy;
   /* фокус: открыли — в шторку, закрыли — обратно */
